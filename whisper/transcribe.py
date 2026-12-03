@@ -140,6 +140,7 @@ def transcribe(
     content_frames = mel.shape[-1] - N_FRAMES
     content_duration = float(content_frames * HOP_LENGTH / SAMPLE_RATE)
 
+    initial_audio_features = None
     if decode_options.get("language", None) is None:
         if not model.is_multilingual:
             decode_options["language"] = "en"
@@ -149,6 +150,10 @@ def transcribe(
                     "Detecting language using up to the first 30 seconds. Use `--language` to specify the language"
                 )
             mel_segment = pad_or_trim(mel, N_FRAMES).to(model.device).to(dtype)
+            if content_frames >= N_FRAMES:
+                with torch.no_grad():
+                    initial_audio_features = model.encoder(mel_segment.unsqueeze(0))[0]
+                mel_segment = initial_audio_features
             _, probs = model.detect_language(mel_segment)
             decode_options["language"] = max(probs, key=probs.get)
             if verbose is not None:
@@ -292,7 +297,16 @@ def transcribe(
             else:
                 decode_options["prompt"] = all_tokens[prompt_reset_since:]
 
-            result: DecodingResult = decode_with_fallback(mel_segment)
+            # Only a full window at the start has the same mel frames as language detection.
+            if (
+                initial_audio_features is not None
+                and seek == 0
+                and segment_size == N_FRAMES
+            ):
+                result: DecodingResult = decode_with_fallback(initial_audio_features)
+            else:
+                result = decode_with_fallback(mel_segment)
+            initial_audio_features = None
             tokens = torch.tensor(result.tokens)
 
             if no_speech_threshold is not None:
