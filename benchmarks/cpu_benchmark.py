@@ -2,12 +2,12 @@
 
 From the checkout root: PYTHONPATH=. python benchmarks/cpu_benchmark.py --model tiny
 Repeat with --model base. Use the same PyTorch build and thread count across revisions.
+Peak RSS requires Unix; it is reported as null when unavailable.
 """
 
 import argparse
 import hashlib
 import json
-import resource
 import sys
 from pathlib import Path
 from statistics import median
@@ -20,6 +20,18 @@ import torch
 import whisper
 from whisper.audio import SAMPLE_RATE
 from whisper.decoding import DecodingTask
+
+try:
+    import resource
+except ImportError:
+    resource = None
+
+
+def peak_rss_mib():
+    if resource is None:
+        return None
+    units_per_mib = 1024**2 if sys.platform == "darwin" else 1024
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / units_per_mib
 
 
 def main():
@@ -86,8 +98,7 @@ def main():
                 "median_transcribe_seconds": median(latencies),
                 "median_decoding_tokens_per_second": median(decoding_rates),
                 "generated_tokens": token_counts[0],
-                "peak_rss_mib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-                / (1024**2 if sys.platform == "darwin" else 1024),
+                "peak_rss_mib": peak_rss_mib(),
                 "text_sha256": text_hashes.pop(),
             },
             indent=2,
